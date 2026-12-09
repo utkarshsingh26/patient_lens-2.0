@@ -1,0 +1,16 @@
+/patient_data/*
+!/patient_data/reports/
+!/patient_data/scans/
+/patient_data/reports/*
+/patient_data/scans/*
+!/patient_data/reports/.gitkeep
+!/patient_data/scans/.gitkeep
+
+__pycache__/
+.venv/
+node_modules/
+/frontend/dist/
+.env
+.env.*
+!.env.example
+.neon
