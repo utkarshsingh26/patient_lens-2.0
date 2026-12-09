@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import re
 import subprocess
@@ -8,7 +9,7 @@ from pathlib import PurePath
 from typing import Annotated
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-from zipfile import BadZipFile, ZipFile
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import boto3
@@ -23,8 +24,11 @@ from pydantic import BaseModel, Field
 
 from .auth import UserID, patient_scope
 from .database import ROOT, connect
+from .ingestion.extraction import ExtractionError, identify_report
+from .ingestion.pipeline import process_report
 
 router = APIRouter(prefix="/api")
+logger = logging.getLogger(__name__)
 register_heif_opener()
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 PROFILE_TYPES = {
@@ -133,28 +137,72 @@ def edit_profile_picture(patient_id: int, file: ProfilePicture, user_id: UserID)
 
 def document_type(file: UploadFile, bucket: str) -> str:
     check_upload_size(file)
+    if bucket == "reports":
+        try:
+            return DOCUMENT_TYPES["." + identify_report(file.file)]
+        except ExtractionError as exc:
+            raise HTTPException(415, str(exc)) from None
     extension = PurePath(file.filename or "").suffix.lower()
     if extension == ".pdf":
         valid = file.file.read(1024).lstrip().startswith(b"%PDF-")
-    elif extension == ".docx" and bucket == "reports":
-        try:
-            with ZipFile(file.file) as archive:
-                valid = {"[Content_Types].xml", "word/document.xml"} <= set(archive.namelist())
-        except (BadZipFile, OSError, ValueError):
-            valid = False
     else:
         valid = False
     if not valid:
-        supported = "PDF or DOCX" if bucket == "reports" else "PDF"
-        raise HTTPException(415, f"{bucket.capitalize()} must be valid {supported} files.")
+        raise HTTPException(415, "Scans must be valid PDF files.")
     file.file.seek(0)
     return DOCUMENT_TYPES[extension]
 
 
-def create_documents(patient_id: int, bucket: str, files: list[UploadFile], user_id: str):
+def insert_report(db, patient_id: int, key: str, content_type: str, uploaded_on: datetime):
+    report_id = uuid4()
+    file_type = "pdf" if content_type == DOCUMENT_TYPES[".pdf"] else "docx"
+    db.execute(
+        """INSERT INTO public.reports (id, patient_id, file_name, file_type, storage_key, uploaded_on)
+           VALUES (%s, %s, %s, %s, %s, %s)""",
+        (report_id, patient_id, key, file_type, key, uploaded_on),
+    )
+    return {
+        "report_id": str(report_id), "patient_id": patient_id, "file_name": key,
+        "file_type": file_type, "storage_key": key, "uploaded_on": uploaded_on.isoformat(),
+    }
+
+
+def remove_uncommitted_reports(client, prefix: str, saved: list[dict]) -> list[dict]:
+    # A lost connection during commit can hide a successful commit. Confirm it before deleting blobs.
+    with connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"reports/{prefix}",))
+        committed_ids = {
+            str(row[0]) for row in db.execute(
+                "SELECT id FROM public.reports WHERE id = ANY(%s::uuid[])",
+                ([report["report_id"] for report in saved],),
+            ).fetchall()
+        }
+        for report in saved:
+            if report["report_id"] not in committed_ids:
+                client.delete_object(Bucket="reports", Key=report["storage_key"])
+    return [report for report in saved if report["report_id"] in committed_ids]
+
+
+def create_documents(
+    patient_id: int, bucket: str, files: list[UploadFile], user_id: str, *, rejected: list[dict] | None = None,
+):
     patient_name(patient_id, user_id)
-    documents = [(file, document_type(file, bucket)) for file in files]
-    numbers = [re.search(r"([0-9]+)$", PurePath(file.filename or "").stem) for file in files]
+    documents = []
+    for file in files:
+        try:
+            documents.append((file, document_type(file, bucket)))
+        except HTTPException as exc:
+            if rejected is None:
+                raise
+            rejected.append({
+                "original_filename": file.filename, "status_code": exc.status_code,
+                "processing": {"status": "rejected", "stage": "validation", "error": exc.detail,
+                               "retryable": False},
+            })
+    if not documents:
+        raise HTTPException(rejected[0]["status_code"], {"message": "No reports were accepted.", "rejected": rejected})
+
+    numbers = [re.search(r"([0-9]+)$", PurePath(file.filename or "").stem) for file, _ in documents]
     if all(numbers):
         # Compare digit strings by numeric value without converting untrusted names to integers.
         def suffix_order(item):
@@ -163,8 +211,12 @@ def create_documents(patient_id: int, bucket: str, files: list[UploadFile], user
 
         documents = [document for _, document in sorted(zip(numbers, documents), key=suffix_order)]
 
-    prefix = f"{patient_id}-{datetime.now(UPLOAD_TIME_ZONE).date().isoformat()}-"
+    uploaded_on = datetime.now(UPLOAD_TIME_ZONE).replace(tzinfo=None)
+    prefix = f"{patient_id}-{uploaded_on.date().isoformat()}-"
     saved = []
+    stored_reports = []
+    failed_uploads = []
+    failed = False
     try:
         client = object_storage()
         with connect() as db:
@@ -179,22 +231,95 @@ def create_documents(patient_id: int, bucket: str, files: list[UploadFile], user
 
             for number, (file, content_type) in enumerate(documents, start=last_number + 1):
                 key = f"{prefix}{number}"
-                client.put_object(
-                    Bucket=bucket, Key=key, Body=file.file, ContentLength=file.size,
-                    ContentType=content_type,
-                )
-                saved.append({"key": key, "filename": file.filename})
-    except (BotoCoreError, ClientError, psycopg.Error, RuntimeError):
-        raise HTTPException(502, {"message": f"Could not finish uploading {bucket}.", "uploaded": saved}) from None
+                try:
+                    with db.transaction():
+                        receipt = (
+                            insert_report(db, patient_id, key, content_type, uploaded_on)
+                            if bucket == "reports" else {"key": key, "filename": file.filename}
+                        )
+                        client.put_object(
+                            Bucket=bucket, Key=key, Body=file.file, ContentLength=file.size,
+                            ContentType=content_type,
+                        )
+                        if bucket == "reports":
+                            stored_reports.append(receipt)
+                except (BotoCoreError, ClientError, psycopg.Error) as exc:
+                    logger.error("%s upload failed (%s)", bucket, type(exc).__name__)
+                    failed = True
+                    if bucket == "reports":
+                        failed_uploads.append({
+                            "original_filename": file.filename,
+                            "processing": {"status": "failed", "stage": "upload",
+                                           "error": "Could not save the report.", "retryable": False},
+                        })
+                        continue
+                    break
+                saved.append(receipt)
+    except (BotoCoreError, ClientError, psycopg.Error, RuntimeError) as exc:
+        logger.error("%s upload transaction failed (%s)", bucket, type(exc).__name__)
+        failed = True
+    if failed:
+        if stored_reports:
+            try:
+                saved = remove_uncommitted_reports(client, prefix, stored_reports)
+            except (BotoCoreError, ClientError, psycopg.Error, RuntimeError):
+                logger.error("Could not reconcile report uploads after a database failure")
+                raise HTTPException(502, "Could not confirm which reports were saved.") from None
+        detail = {"message": f"Could not finish uploading {bucket}.", "uploaded": saved}
+        if failed_uploads:
+            detail["failed_uploads"] = failed_uploads
+        raise HTTPException(502, detail)
     return saved
 
 
 DocumentBatch = Annotated[list[UploadFile], File(min_length=1)]
 
 
+def read_report_blob(key: str) -> bytes:
+    response = object_storage().get_object(Bucket="reports", Key=key)
+    body = response["Body"]
+    try:
+        data = body.read(MAX_UPLOAD_BYTES + 1)
+    finally:
+        body.close()
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise ValueError("Saved report exceeds upload size limit.")
+    return data
+
+
+def index_saved_reports(reports: list[dict]):
+    for report in reports:
+        report["processing"] = process_report(
+            UUID(report["report_id"]), lambda: read_report_blob(report["storage_key"]),
+        )
+
+
 @router.post("/patients/{patient_id}/reports", status_code=201, operation_id="create_reports")
 def create_reports(patient_id: int, files: DocumentBatch, user_id: UserID):
-    return create_documents(patient_id, "reports", files, user_id)
+    rejected = []
+    try:
+        reports = create_documents(patient_id, "reports", files, user_id, rejected=rejected)
+    except HTTPException as exc:
+        if exc.status_code == 502 and isinstance(exc.detail, dict):
+            index_saved_reports(exc.detail["uploaded"])
+            if rejected:
+                exc.detail["rejected"] = rejected
+        raise
+    index_saved_reports(reports)
+    return reports + rejected
+
+
+@router.post("/patients/{patient_id}/reports/{report_id}/retry-ingestion")
+def retry_report_ingestion(patient_id: int, report_id: UUID, user_id: UserID):
+    patient_name(patient_id, user_id)
+    with connect() as db:
+        row = db.execute(
+            "SELECT storage_key FROM public.reports WHERE id = %s AND patient_id = %s",
+            (report_id, patient_id),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Report not found.")
+    return {"report_id": str(report_id), "processing": process_report(report_id, lambda: read_report_blob(row[0]))}
 
 
 @router.post("/patients/{patient_id}/scans", status_code=201, operation_id="create_scans")
@@ -206,6 +331,9 @@ def create_scans(patient_id: int, files: DocumentBatch, user_id: UserID):
 def upload_patient_file(patient_id: int, kind: str, file: UploadFile, user_id: UserID):
     if kind not in {"scans", "reports"}:
         raise HTTPException(404, "Unknown attachment type.")
+    if kind == "reports":
+        report = create_reports(patient_id, [file], user_id)[0]
+        return {"key": report["storage_key"], "report_id": report["report_id"], "processing": report["processing"]}
     document = create_documents(patient_id, kind, [file], user_id)[0]
     return {"key": document["key"]}
 

@@ -35,8 +35,10 @@ function PatientCard({ patient, onEdit }) {
             ? <img src={imageUrl} alt="" onError={() => setImageUrl('')} />
             : name.split(' ').slice(0, 2).map((part) => part[0]).join('')}
         </div>
-        <h3>{name}</h3>
-        <p>{age} years · {sex}</p>
+        <div className="patient-identity-text">
+          <h3>{name}</h3>
+          <p>{age} years · {sex}</p>
+        </div>
       </div>
       <dl className="patient-details">
         <div>
@@ -107,12 +109,11 @@ export default function Dashboard() {
     return () => controller.abort();
   }, []);
 
-  function addPatient(patient, failedUploads) {
+  function addPatient(patient) {
     setPatients((current) => [
       { ...patient, pictureRevision: Date.now() },
       ...(current ?? []).filter((record) => record.id !== patient.id),
     ]);
-    setNotice(failedUploads ? `Patient saved. ${failedUploads} file upload(s) failed.` : 'Patient saved.');
   }
 
   function editPatient(id, changes) {

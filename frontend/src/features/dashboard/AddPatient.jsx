@@ -1,15 +1,24 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { patientApi } from '../../auth';
 import { uploadPatientFiles } from './uploadPatientFiles';
 
 export default function AddPatient({ onAdd }) {
   const dialog = useRef(null);
   const form = useRef(null);
+  const preserveDraft = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [toast, setToast] = useState(null);
+
+  useEffect(() => {
+    if (!toast?.duration) return;
+    const timeout = window.setTimeout(() => setToast(null), toast.duration);
+    return () => window.clearTimeout(timeout);
+  }, [toast]);
 
   async function handleSubmit(event) {
     event.preventDefault();
+    if (saving) return;
     const fields = new FormData(event.currentTarget);
     const patient = {
       first_name: fields.get('firstName').trim(),
@@ -21,8 +30,17 @@ export default function AddPatient({ onAdd }) {
       assigned_doctor: fields.get('assignedDoctor').trim(),
     };
 
+    preserveDraft.current = true;
+    dialog.current.close();
     setSaving(true);
     setError('');
+    setToast({ message: 'Patient is being added' });
+
+    function showSaveError(message) {
+      setError(message);
+      setToast({ message, duration: 5000 });
+    }
+
     try {
       const response = await patientApi('/api/patients', {
         method: 'POST',
@@ -30,15 +48,15 @@ export default function AddPatient({ onAdd }) {
         body: JSON.stringify(patient),
       });
       if (response.status === 401) {
-        setError('Your sign-in has expired. Reload the page and sign in again.');
+        showSaveError('Your sign-in has expired. Reload the page and sign in again.');
         return;
       }
       if (response.status === 422) {
-        setError('Check the patient details and try again.');
+        showSaveError('Check the patient details and try again.');
         return;
       }
       if (response.status === 503) {
-        setError('The patient service is temporarily unavailable. Please try again.');
+        showSaveError('The patient service is temporarily unavailable. Please try again.');
         return;
       }
       if (!response.ok) throw new Error('Patient save failed');
@@ -54,11 +72,15 @@ export default function AddPatient({ onAdd }) {
         uploads.push(uploadPatientFiles(`/api/patients/${id}/upload_profile_picture`, 'file', [picture]));
       }
       const results = await Promise.all(uploads);
-      onAdd({ ...patient, id, name: `${patient.first_name} ${patient.last_name}` },
-        results.reduce((total, result) => total + result.failedCount, 0));
-      dialog.current.close();
+      const failedUploads = results.reduce((total, result) => total + result.failedCount, 0);
+      onAdd({ ...patient, id, name: `${patient.first_name} ${patient.last_name}` });
+      preserveDraft.current = false;
+      form.current.reset();
+      setToast(failedUploads
+        ? { message: `Patient saved. ${failedUploads} file upload(s) failed.`, duration: 5000 }
+        : { message: 'Patient has been successfully added', duration: 1000 });
     } catch {
-      setError('Could not save the patient. Please try again.');
+      showSaveError('Could not save the patient. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -71,7 +93,13 @@ export default function AddPatient({ onAdd }) {
         type="button"
         aria-label="Add Patient"
         aria-haspopup="dialog"
-        onClick={() => dialog.current.showModal()}
+        aria-disabled={saving}
+        onClick={() => {
+          if (!saving) {
+            preserveDraft.current = false;
+            dialog.current.showModal();
+          }
+        }}
       >
         <span aria-hidden="true">+</span>
         <span className="add-patient-tooltip" aria-hidden="true">Add Patient</span>
@@ -83,6 +111,7 @@ export default function AddPatient({ onAdd }) {
         aria-describedby="add-patient-note"
         onCancel={(event) => { if (saving) event.preventDefault(); }}
         onClose={() => {
+          if (preserveDraft.current) return;
           form.current.reset();
           setError('');
         }}
@@ -143,6 +172,9 @@ export default function AddPatient({ onAdd }) {
           </div>
         </form>
       </dialog>
+      <div className="add-patient-status" role="status" aria-atomic="true">
+        {toast && <p key={toast.message}>{toast.message}</p>}
+      </div>
     </>
   );
 }
