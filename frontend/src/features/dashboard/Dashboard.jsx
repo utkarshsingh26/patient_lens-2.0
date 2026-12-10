@@ -1,42 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import AddPatient from './AddPatient';
 import EditPatient from './EditPatient';
+import PatientPortrait from '../patient/PatientPortrait';
 import { patientApi } from '../../auth';
 import './dashboard.css';
 
 function PatientCard({ patient, onEdit }) {
-  const { id, name, age, sex, pictureRevision } = patient;
-  const [imageUrl, setImageUrl] = useState('');
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let url;
-    setImageUrl('');
-    patientApi(`/api/patients/${id}/profile-picture`, { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) return;
-        const picture = await response.blob();
-        if (controller.signal.aborted) return;
-        url = URL.createObjectURL(picture);
-        setImageUrl(url);
-      })
-      .catch(() => {});
-    return () => {
-      controller.abort();
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [id, pictureRevision]);
+  const { id, name, age, sex } = patient;
 
   return (
     <article className="patient-card">
       <div className="patient-identity">
-        <div className="patient-portrait" aria-hidden="true">
-          {imageUrl
-            ? <img src={imageUrl} alt="" onError={() => setImageUrl('')} />
-            : name.split(' ').slice(0, 2).map((part) => part[0]).join('')}
-        </div>
+        <PatientPortrait patient={patient} />
         <div className="patient-identity-text">
-          <h3>{name}</h3>
+          <h3><a className="patient-card-link" href={`#/patients/${id}`}>{name}</a></h3>
           <p>{age} years · {sex}</p>
         </div>
       </div>

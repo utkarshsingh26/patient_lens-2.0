@@ -1,0 +1,187 @@
+.workspace-header { margin-bottom: 24px; }
+.workspace-back { display: inline-block; margin-bottom: 12px; color: #315f8a; font-weight: 650; }
+.workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: clamp(14px, 1.6vw, 24px);
+  align-items: stretch;
+}
+.workspace-sidebar { display: grid; gap: clamp(14px, 1.6vw, 24px); align-content: start; }
+.workspace-right { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; }
+.workspace-panel {
+  min-width: 0;
+  padding: clamp(16px, 2vw, 24px);
+  border: 1px solid #cfdfef;
+  border-radius: 16px;
+  background: #f9fcff;
+  box-shadow: 0 8px 24px #284f750c;
+}
+.workspace-panel h2 { margin: 0 0 18px; color: #243f5b; font-size: 1rem; }
+.workspace-profile .patient-portrait { width: clamp(64px, 6vw, 96px); }
+.workspace-patient-details {
+  display: grid;
+  gap: 13px;
+  margin: 18px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid #dfebf5;
+}
+.workspace-patient-details dt { color: #526d86; font-size: .8rem; font-weight: 650; }
+.workspace-patient-details dd { margin: 4px 0 0; overflow-wrap: anywhere; }
+.workspace-checker {
+  padding: 9px 14px;
+  border: 1px solid #d6e3ef;
+  border-radius: 8px;
+  background: #eef4fa;
+  color: #526d86;
+  cursor: not-allowed;
+}
+.workspace-chat, .workspace-avatar { display: flex; flex-direction: column; }
+.workspace-chat-history {
+  flex: 1 1 clamp(250px, 54vh, 650px);
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 4px;
+  border-top: 1px solid #dfebf5;
+}
+.workspace-chat-empty { margin: auto; color: #526d86; }
+.workspace-chat-message {
+  align-self: flex-end;
+  max-width: 85%;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: #e3effa;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.workspace-chat-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid #b7cde2;
+  border-radius: 12px;
+  background: white;
+}
+.workspace-chat-form:focus-within { outline: 2px solid #315f8a; outline-offset: 2px; }
+.workspace-chat-form textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 7px;
+  border: 0;
+  resize: vertical;
+  color: inherit;
+  font: inherit;
+}
+.workspace-chat-form textarea:focus { outline: none; }
+.workspace-chat-form button {
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #315f8a;
+  color: white;
+  font-weight: 650;
+}
+.workspace-chat-form button:disabled { background: #e3effa; color: #526d86; cursor: default; }
+.workspace-chat-note { margin: 8px 0 0; color: #526d86; font-size: .8rem; }
+.workspace-avatar-view {
+  flex: 1;
+  min-height: 280px;
+  border: 1px solid #dfebf5;
+  border-radius: 12px;
+  background: #eef5fb;
+}
+.workspace-reports-empty { margin: 0; color: #526d86; }
+.workspace-report-list {
+  display: grid;
+  gap: 8px;
+  max-height: min(47vh, 430px);
+  overflow-y: auto;
+  margin: 0;
+  padding: 3px;
+  list-style: none;
+}
+.workspace-report-list button {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #d6e3ef;
+  border-radius: 8px;
+  background: #f4f9fe;
+  color: #243f5b;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.workspace-report-list button:hover { background: #e3effa; }
+.workspace-report-list span { color: #526d86; font-size: .8rem; }
+.workspace-report-dialog {
+  width: min(780px, calc(100% - 32px));
+  max-height: 86dvh;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #cfdfef;
+  border-radius: 16px;
+  background: #f9fcff;
+  color: #243f5b;
+}
+.workspace-report-dialog[open] { display: flex; flex-direction: column; }
+.workspace-report-dialog::backdrop { background: #142d4966; }
+.workspace-report-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid #dfebf5;
+}
+.workspace-report-dialog header h2 { margin: 0; overflow-wrap: anywhere; }
+.workspace-report-dialog header button {
+  padding: 8px 12px;
+  border: 1px solid #cfdfef;
+  border-radius: 8px;
+  background: #eef5fb;
+  color: inherit;
+}
+.workspace-report-text { min-height: 100px; overflow: auto; padding: 20px; }
+.workspace-report-text:focus-visible { outline-offset: -3px; }
+.workspace-report-page + .workspace-report-page { margin-top: 24px; padding-top: 16px; border-top: 1px solid #dfebf5; }
+.workspace-report-page h3 { margin: 0 0 10px; font-size: .86rem; color: #526d86; }
+.workspace-report-page p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.workspace-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (min-width: 851px) {
+  .patient-workspace {
+    height: 100dvh;
+    min-height: 0;
+    padding-block: clamp(16px, 3vh, 32px);
+  }
+  .patient-workspace > .dashboard-content {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  .workspace-grid {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .workspace-sidebar { min-height: 0; grid-template-rows: minmax(0, max-content) minmax(0, 1fr); }
+  .workspace-profile { max-height: 48vh; overflow: auto; }
+  .workspace-reports { display: flex; flex-direction: column; min-height: 0; }
+  .workspace-report-list { min-height: 0; max-height: none; }
+  .workspace-chat-history { flex: 1 1 0; }
+  .workspace-avatar-view { min-height: 0; }
+}
+@media (max-width: 850px) {
+  .workspace-grid { grid-template-columns: 1fr; }
+}

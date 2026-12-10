@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 
 from .auth import UserID, patient_scope
 from .database import ROOT, connect
-from .ingestion.extraction import ExtractionError, identify_report
+from .ingestion.extraction import ExtractionError, extract_report, identify_report
 from .ingestion.pipeline import process_report
 
 router = APIRouter(prefix="/api")
@@ -307,6 +307,41 @@ def create_reports(patient_id: int, files: DocumentBatch, user_id: UserID):
         raise
     index_saved_reports(reports)
     return reports + rejected
+
+
+@router.get("/patients/{patient_id}/reports", operation_id="get_patient_reports")
+def get_patient_reports(patient_id: int, user_id: UserID):
+    patient_name(patient_id, user_id)
+    with connect() as db:
+        rows = db.execute(
+            """SELECT id, file_name, file_type, uploaded_on
+               FROM public.reports WHERE patient_id = %s
+               ORDER BY uploaded_on DESC, file_name""",
+            (patient_id,),
+        ).fetchall()
+    return [
+        {"report_id": str(id), "file_name": name, "file_type": kind, "uploaded_on": uploaded_on}
+        for id, name, kind, uploaded_on in rows
+    ]
+
+
+@router.get("/patients/{patient_id}/reports/{report_id}/text", operation_id="get_report_text")
+def get_report_text(patient_id: int, report_id: UUID, user_id: UserID):
+    patient_name(patient_id, user_id)
+    with connect() as db:
+        row = db.execute(
+            "SELECT storage_key FROM public.reports WHERE id = %s AND patient_id = %s",
+            (report_id, patient_id),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Report not found.")
+    try:
+        _, pages = extract_report(read_report_blob(row[0]))
+    except ExtractionError as exc:
+        raise HTTPException(422, str(exc)) from None
+    except (ClientError, BotoCoreError, ValueError):
+        raise HTTPException(502, "Could not read the saved report.") from None
+    return {"report_id": str(report_id), "pages": pages}
 
 
 @router.post("/patients/{patient_id}/reports/{report_id}/retry-ingestion")

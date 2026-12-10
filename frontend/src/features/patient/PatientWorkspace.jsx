@@ -1,0 +1,122 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { patientApi } from '../../auth';
+import PatientPortrait from './PatientPortrait';
+import PatientReports from './PatientReports';
+import './workspace.css';
+
+function PatientInformation({ patientId }) {
+  const [patient, setPatient] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    patientApi(`/api/patients/${patientId}`, { signal: controller.signal })
+      .then(async (response) => {
+        if (response.status === 404) throw new Error('Patient not found.');
+        if (!response.ok) throw new Error('Could not load patient information.');
+        const details = await response.json();
+        if (!controller.signal.aborted) setPatient(details);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setError(error.message);
+      });
+    return () => controller.abort();
+  }, [patientId]);
+
+  return (
+    <section className="workspace-panel workspace-profile" aria-labelledby="patient-information">
+      <h2 id="patient-information">Patient information</h2>
+      {error && <p role="alert">{error}</p>}
+      {!error && !patient && <p role="status">Loading patient information…</p>}
+      {patient && (
+        <>
+          <div className="patient-identity">
+            <PatientPortrait patient={patient} />
+            <div>
+              <h3>{patient.name}</h3>
+              <p>{patient.age} years · {patient.sex}</p>
+            </div>
+          </div>
+          <dl className="workspace-patient-details">
+            <div><dt>Email</dt><dd>{patient.email}</dd></div>
+            <div><dt>Phone number</dt><dd>{patient.phone_number}</dd></div>
+            <div><dt>Assigned doctor</dt><dd>{patient.assigned_doctor}</dd></div>
+          </dl>
+        </>
+      )}
+    </section>
+  );
+}
+
+function PatientChat() {
+  const [messages, setMessages] = useState([]);
+  const [draft, setDraft] = useState('');
+  const history = useRef(null);
+
+  useEffect(() => {
+    history.current.scrollTop = history.current.scrollHeight;
+  }, [messages]);
+
+  function send(event) {
+    event.preventDefault();
+    const message = draft.trim();
+    if (!message) return;
+    setMessages((current) => [...current, message]);
+    setDraft('');
+  }
+
+  return (
+    <section className="workspace-panel workspace-chat" aria-labelledby="patient-chat">
+      <h2 id="patient-chat">Patient chat</h2>
+      <div className="workspace-chat-history" ref={history} role="log" aria-label="Chat history" tabIndex={0}>
+        {messages.length === 0 && <p className="workspace-chat-empty">No messages yet.</p>}
+        {messages.map((message, index) => (
+          <p className="workspace-chat-message" key={index}><span className="workspace-visually-hidden">You: </span>{message}</p>
+        ))}
+      </div>
+      <form className="workspace-chat-form" onSubmit={send}>
+        <label className="workspace-visually-hidden" htmlFor="workspace-chat-message">Message</label>
+        <textarea id="workspace-chat-message" rows={2} value={draft} placeholder="Ask about this patient"
+          onChange={(event) => setDraft(event.target.value)} />
+        <button type="submit" disabled={!draft.trim()}>Send</button>
+      </form>
+      <p className="workspace-chat-note">Replies aren’t connected yet.</p>
+    </section>
+  );
+}
+
+export default function PatientWorkspace({ patientId }) {
+  const heading = useRef(null);
+  useEffect(() => { heading.current?.focus(); }, []);
+
+  return (
+    <main className="dashboard patient-workspace">
+      <div className="dashboard-content">
+        <header className="dashboard-header workspace-header">
+          <div>
+            <a href="#/" className="workspace-back">← Patients</a>
+            <h1 ref={heading} tabIndex={-1}>Patient workspace</h1>
+          </div>
+          <p className="dashboard-wordmark">Patient<span>Lens</span></p>
+        </header>
+        <div className="workspace-grid">
+          <div className="workspace-sidebar">
+            <PatientInformation patientId={patientId} />
+            <PatientReports patientId={patientId} />
+          </div>
+          <PatientChat />
+          <div className="workspace-sidebar workspace-right">
+            <section className="workspace-panel" aria-labelledby="hallucination-checker">
+              <h2 id="hallucination-checker">Hallucination checker</h2>
+              <button className="workspace-checker" type="button" disabled>Check response</button>
+            </section>
+            <section className="workspace-panel workspace-avatar" aria-labelledby="patient-avatar">
+              <h2 id="patient-avatar">3D avatar</h2>
+              <div className="workspace-avatar-view" />
+            </section>
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}

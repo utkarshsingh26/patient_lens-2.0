@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Dashboard from './features/dashboard/Dashboard';
+import PatientWorkspace from './features/patient/PatientWorkspace';
 import { neonAuth, startDemo } from './auth';
 import './styles.css';
 
@@ -99,6 +100,13 @@ function Login({ onLogin, onDemoLogin }) {
 function App() {
   const [user, setUser] = useState(null);
   const [demo, setDemo] = useState(false);
+  const [route, setRoute] = useState(window.location.hash);
+
+  useEffect(() => {
+    const handleRoute = () => setRoute(window.location.hash);
+    window.addEventListener('hashchange', handleRoute);
+    return () => window.removeEventListener('hashchange', handleRoute);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -110,7 +118,13 @@ function App() {
 
   if (!user && !demo) return <Login onLogin={setUser} onDemoLogin={() => setDemo(true)} />;
 
-  return <Dashboard />;
+  const patientId = route.match(/^#\/patients\/(\d+)$/)?.[1];
+  return (
+    <>
+      <div hidden={Boolean(patientId)}><Dashboard /></div>
+      {patientId && <PatientWorkspace key={patientId} patientId={patientId} />}
+    </>
+  );
 }
 
 createRoot(document.getElementById('root')).render(<App />);

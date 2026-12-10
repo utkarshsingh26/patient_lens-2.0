@@ -71,6 +71,27 @@ def get_patients(user_id: UserID):
     ]
 
 
+@app.get("/api/patients/{patient_id}", operation_id="get_patient_information")
+def get_patient_information(patient_id: int, user_id: UserID):
+    scope, owner = patient_scope(user_id)
+    try:
+        with connect() as connection:
+            row = connection.execute(
+                f"""SELECT first_name, last_name, age, sex, email, phone_number, assigned_doctor
+                    FROM public.patients WHERE id = %s AND {scope}""",
+                (patient_id, owner),
+            ).fetchone()
+    except (psycopg.Error, RuntimeError) as exc:
+        logger.error("Patient details lookup failed (%s)", type(exc).__name__)
+        raise HTTPException(503, "Could not load the patient information.") from exc
+    if row is None:
+        raise HTTPException(404, "Patient not found.")
+    first, last, age, sex, email, phone, doctor = row
+    return {"id": str(patient_id), "name": f"{first} {last}", "age": age,
+            "sex": {"M": "Male", "F": "Female"}[sex], "email": email,
+            "phone_number": phone, "assigned_doctor": doctor}
+
+
 @app.patch("/api/patients/{patient_id}", operation_id="edit_patient_details")
 def edit_patient_details(patient_id: int, details: PatientDetailsEdit, user_id: UserID):
     if details.email is None and details.phone_number is None:
