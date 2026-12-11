@@ -48,21 +48,40 @@ function PatientInformation({ patientId }) {
   );
 }
 
-function PatientChat() {
+function PatientChat({ patientId }) {
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
   const history = useRef(null);
 
   useEffect(() => {
     history.current.scrollTop = history.current.scrollHeight;
-  }, [messages]);
+  }, [messages, pending]);
 
-  function send(event) {
+  async function send(event) {
     event.preventDefault();
     const message = draft.trim();
-    if (!message) return;
-    setMessages((current) => [...current, message]);
+    if (!message || pending) return;
+    setMessages((current) => [...current, { role: 'user', text: message }]);
     setDraft('');
+    setPending(true);
+    setError('');
+    try {
+      const response = await patientApi(`/api/patients/${patientId}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: message }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Could not get an answer.');
+      setMessages((current) => [...current, { role: 'assistant', text: result.answer, intent: result.intent }]);
+    } catch (failure) {
+      setError(failure instanceof SyntaxError || failure instanceof TypeError ? 'Could not reach patient chat.' : failure.message);
+      setDraft(message);
+    } finally {
+      setPending(false);
+    }
   }
 
   return (
@@ -70,17 +89,21 @@ function PatientChat() {
       <h2 id="patient-chat">Patient chat</h2>
       <div className="workspace-chat-history" ref={history} role="log" aria-label="Chat history" tabIndex={0}>
         {messages.length === 0 && <p className="workspace-chat-empty">No messages yet.</p>}
-        {messages.map((message, index) => (
-          <p className="workspace-chat-message" key={index}><span className="workspace-visually-hidden">You: </span>{message}</p>
+        {messages.map(({ role, text, intent }, index) => (
+          <p className={`workspace-chat-message workspace-chat-message--${role}`} key={index}>
+            <span className="workspace-visually-hidden">{role === 'user' ? 'You: ' : 'Assistant: '}</span>{text}
+            {intent && <span className="workspace-chat-intent">Intent: {intent}</span>}
+          </p>
         ))}
+        {pending && <p role="status" className="workspace-chat-note">Ollama is preparing a reply…</p>}
       </div>
       <form className="workspace-chat-form" onSubmit={send}>
         <label className="workspace-visually-hidden" htmlFor="workspace-chat-message">Message</label>
-        <textarea id="workspace-chat-message" rows={2} value={draft} placeholder="Ask about this patient"
+        <textarea id="workspace-chat-message" rows={2} value={draft} maxLength={2000} disabled={pending} placeholder="Ask about this patient"
           onChange={(event) => setDraft(event.target.value)} />
-        <button type="submit" disabled={!draft.trim()}>Send</button>
+        <button type="submit" disabled={pending || !draft.trim()}>Send</button>
       </form>
-      <p className="workspace-chat-note">Replies aren’t connected yet.</p>
+      {error && <p className="workspace-chat-note" role="alert">{error}</p>}
     </section>
   );
 }
@@ -104,7 +127,7 @@ export default function PatientWorkspace({ patientId }) {
             <PatientInformation patientId={patientId} />
             <PatientReports patientId={patientId} />
           </div>
-          <PatientChat />
+          <PatientChat patientId={patientId} />
           <div className="workspace-sidebar workspace-right">
             <section className="workspace-panel" aria-labelledby="hallucination-checker">
               <h2 id="hallucination-checker">Hallucination checker</h2>

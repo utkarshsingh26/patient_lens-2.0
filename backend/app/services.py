@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from .auth import UserID, patient_scope
 from .database import ROOT, connect
+from .qa.patient_chat import ChatUnavailable, answer_question, classify_intent
 from .ingestion.extraction import ExtractionError, extract_report, identify_report
 from .ingestion.pipeline import process_report
 
@@ -307,6 +308,25 @@ def create_reports(patient_id: int, files: DocumentBatch, user_id: UserID):
         raise
     index_saved_reports(reports)
     return reports + rejected
+
+
+class PatientQuestion(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/patients/{patient_id}/chat")
+def chat_with_patient(patient_id: int, payload: PatientQuestion, user_id: UserID):
+    question = payload.question.strip()
+    if not question:
+        raise HTTPException(422, "Enter a question.")
+    try:
+        patient_name(patient_id, user_id)
+        intent = classify_intent(question)
+        return {"answer": answer_question(question), "intent": intent}
+    except ChatUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
+    except (psycopg.Error, RuntimeError, ValueError):
+        raise HTTPException(503, "Patient chat is temporarily unavailable.") from None
 
 
 @router.get("/patients/{patient_id}/reports", operation_id="get_patient_reports")

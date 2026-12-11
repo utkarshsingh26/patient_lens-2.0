@@ -57,6 +57,11 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.workspace-chat-message--assistant {
+  align-self: flex-start;
+  background: #f0f5fa;
+}
+.workspace-chat-intent { display: block; margin-top: 8px; color: #526d86; font-size: .8rem; }
 .workspace-chat-form {
   display: flex;
   align-items: flex-end;
