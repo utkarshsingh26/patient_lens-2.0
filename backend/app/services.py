@@ -24,7 +24,9 @@ from pydantic import BaseModel, Field
 
 from .auth import UserID, patient_scope
 from .database import ROOT, connect
-from .qa.patient_chat import ChatUnavailable, answer_question, classify_intent
+from .qa.patient_chat import ChatUnavailable, answer_from_reports, answer_question, classify_intent
+from .qa.answer_review import score_answer, store_review, take_review
+from .ingestion.embeddings import EmbeddingError
 from .ingestion.extraction import ExtractionError, extract_report, identify_report
 from .ingestion.pipeline import process_report
 
@@ -322,11 +324,32 @@ def chat_with_patient(patient_id: int, payload: PatientQuestion, user_id: UserID
     try:
         patient_name(patient_id, user_id)
         intent = classify_intent(question)
-        return {"answer": answer_question(question), "intent": intent}
+        if intent == "vertical":
+            answer, chunks = answer_from_reports(patient_id, user_id, question)
+        else:
+            answer = answer_question(question)
+            chunks = []
+        review_id = store_review(patient_id, user_id, {
+            "question": question, "intent": intent, "report_excerpts": chunks, "answer": answer,
+        })
+        return {"answer": answer, "intent": intent, "review_id": review_id}
     except ChatUnavailable as exc:
         raise HTTPException(503, str(exc)) from None
+    except EmbeddingError:
+        raise HTTPException(503, "Could not search the patient’s reports. Please try again.") from None
     except (psycopg.Error, RuntimeError, ValueError):
         raise HTTPException(503, "Patient chat is temporarily unavailable.") from None
+
+
+@router.post("/patients/{patient_id}/chat/reviews/{review_id}")
+def review_patient_answer(patient_id: int, review_id: UUID, user_id: UserID):
+    context = take_review(review_id, patient_id, user_id)
+    if context is None:
+        raise HTTPException(404, "This answer is no longer available to check.")
+    try:
+        return score_answer(context)
+    except ChatUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
 
 
 @router.get("/patients/{patient_id}/reports", operation_id="get_patient_reports")

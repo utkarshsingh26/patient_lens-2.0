@@ -27,14 +27,18 @@
 }
 .workspace-patient-details dt { color: #526d86; font-size: .8rem; font-weight: 650; }
 .workspace-patient-details dd { margin: 4px 0 0; overflow-wrap: anywhere; }
-.workspace-checker {
-  padding: 9px 14px;
-  border: 1px solid #d6e3ef;
+.workspace-review-status { margin: 0; color: #526d86; font-size: .85rem; }
+.workspace-review-reason { margin: 8px 0 0; font-size: .9rem; overflow-wrap: anywhere; }
+.workspace-review-score {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 5px 12px;
   border-radius: 8px;
-  background: #eef4fa;
-  color: #526d86;
-  cursor: not-allowed;
+  font-size: 1.5rem;
 }
+.workspace-review-score--green { background: #e1f4e8; color: #17653e; }
+.workspace-review-score--orange { background: #fff0d9; color: #8b4700; }
+.workspace-review-score--red { background: #fce6e7; color: #a32329; }
 .workspace-chat, .workspace-avatar { display: flex; flex-direction: column; }
 .workspace-chat-history {
   flex: 1 1 clamp(250px, 54vh, 650px);

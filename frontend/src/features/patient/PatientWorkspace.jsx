@@ -48,21 +48,44 @@ function PatientInformation({ patientId }) {
   );
 }
 
-function PatientChat({ patientId }) {
+function PatientChat({ patientId, setReview }) {
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const history = useRef(null);
+  const reviewRequest = useRef(null);
+
+  useEffect(() => () => reviewRequest.current?.abort(), []);
 
   useEffect(() => {
     history.current.scrollTop = history.current.scrollHeight;
   }, [messages, pending]);
 
+  async function checkAnswer(reviewId, controller) {
+    const { signal } = controller;
+    setReview({ status: 'checking' });
+    try {
+      const response = await patientApi(`/api/patients/${patientId}/chat/reviews/${reviewId}`, {
+        method: 'POST', signal,
+      });
+      if (!response.ok) throw new Error();
+      const { score, reason } = await response.json();
+      if (!Number.isInteger(score) || score < 0 || score > 100) throw new Error();
+      if (!signal.aborted) setReview({ status: 'scored', score, reason });
+    } catch {
+      if (!signal.aborted) setReview({ status: 'unavailable' });
+    }
+  }
+
   async function send(event) {
     event.preventDefault();
     const message = draft.trim();
     if (!message || pending) return;
+    reviewRequest.current?.abort();
+    const controller = new AbortController();
+    reviewRequest.current = controller;
+    setReview({ status: 'waiting' });
     setMessages((current) => [...current, { role: 'user', text: message }]);
     setDraft('');
     setPending(true);
@@ -72,11 +95,15 @@ function PatientChat({ patientId }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question: message }),
+        signal: controller.signal,
       });
       const result = await response.json();
       if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Could not get an answer.');
       setMessages((current) => [...current, { role: 'assistant', text: result.answer, intent: result.intent }]);
+      void checkAnswer(result.review_id, controller);
     } catch (failure) {
+      if (controller.signal.aborted) return;
+      setReview({ status: 'unavailable' });
       setError(failure instanceof SyntaxError || failure instanceof TypeError ? 'Could not reach patient chat.' : failure.message);
       setDraft(message);
     } finally {
@@ -110,6 +137,14 @@ function PatientChat({ patientId }) {
 
 export default function PatientWorkspace({ patientId }) {
   const heading = useRef(null);
+  const [review, setReview] = useState({ status: 'idle' });
+  const statusText = {
+    idle: 'Ask a question to see an answer score.',
+    waiting: 'Waiting for the answer…',
+    checking: 'Checking the answer…',
+    unavailable: 'Answer score unavailable.',
+  };
+  const scoreColor = review.score >= 85 ? 'green' : review.score >= 50 ? 'orange' : 'red';
   useEffect(() => { heading.current?.focus(); }, []);
 
   return (
@@ -127,11 +162,19 @@ export default function PatientWorkspace({ patientId }) {
             <PatientInformation patientId={patientId} />
             <PatientReports patientId={patientId} />
           </div>
-          <PatientChat patientId={patientId} />
+          <PatientChat patientId={patientId} setReview={setReview} />
           <div className="workspace-sidebar workspace-right">
             <section className="workspace-panel" aria-labelledby="hallucination-checker">
               <h2 id="hallucination-checker">Hallucination checker</h2>
-              <button className="workspace-checker" type="button" disabled>Check response</button>
+              <div role="status" aria-atomic="true">
+                {review.status === 'scored' ? (
+                  <>
+                    <strong className={`workspace-review-score workspace-review-score--${scoreColor}`}>{review.score}%</strong>
+                    <p className="workspace-review-status">Ollama self-rating</p>
+                    <p className="workspace-review-reason">{review.reason}</p>
+                  </>
+                ) : <p className="workspace-review-status">{statusText[review.status]}</p>}
+              </div>
             </section>
             <section className="workspace-panel workspace-avatar" aria-labelledby="patient-avatar">
               <h2 id="patient-avatar">3D avatar</h2>
