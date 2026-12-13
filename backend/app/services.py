@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from .auth import UserID, patient_scope
 from .database import ROOT, connect
 from .qa.patient_chat import ChatUnavailable, answer_from_reports, answer_question, classify_intent
-from .qa.answer_review import extract_organ_findings, get_review, score_answer, store_review
+from .qa.answer_review import extract_organ_findings, get_review, score_answer, select_answer_evidence, store_review
 from .qa.chat_history import append_chat_turn, load_chat_history, save_chat_rating
 from .ingestion.embeddings import EmbeddingError
 from .ingestion.extraction import ExtractionError, extract_report, identify_report
@@ -377,6 +377,43 @@ def review_patient_findings(patient_id: int, review_id: UUID, user_id: UserID):
         return {"organ_findings": extract_organ_findings(context)}
     except ChatUnavailable as exc:
         raise HTTPException(503, str(exc)) from None
+
+
+@router.post("/patients/{patient_id}/chat/reviews/{review_id}/evidence")
+def review_patient_evidence(patient_id: int, review_id: UUID, user_id: UserID):
+    context = get_review(review_id, patient_id, user_id)
+    if context is None:
+        raise HTTPException(404, "This answer is no longer available to check.")
+    try:
+        return {"chunk_ids": select_answer_evidence(context)}
+    except ChatUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
+
+
+@router.get("/patients/{patient_id}/report-evidence")
+def list_report_evidence(patient_id: int, user_id: UserID, offset: int = 0):
+    if offset < 0:
+        raise HTTPException(422, "Offset must be nonnegative.")
+    patient_name(patient_id, user_id)
+    page_size = 3
+    with connect() as db:
+        rows = db.execute(
+            """SELECT id, file_name FROM public.reports WHERE patient_id = %s
+               ORDER BY uploaded_on DESC, id DESC LIMIT %s OFFSET %s""",
+            (patient_id, page_size + 1, offset),
+        ).fetchall()
+        reports = {
+            id: {"report_id": str(id), "file_name": name, "chunks": []}
+            for id, name in rows[:page_size]
+        }
+        if reports:
+            for report_id, chunk_id, page, text in db.execute(
+                """SELECT report_id, id, page_number, chunk_text FROM public.report_chunks
+                   WHERE report_id = ANY(%s) ORDER BY report_id, chunk_index""",
+                (list(reports),),
+            ):
+                reports[report_id]["chunks"].append({"chunk_id": str(chunk_id), "page": page, "text": text})
+    return {"reports": list(reports.values()), "next_offset": offset + page_size if len(rows) > page_size else None}
 
 
 @router.get("/patients/{patient_id}/reports", operation_id="get_patient_reports")

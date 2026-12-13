@@ -106,11 +106,11 @@ def retrieve_report_chunks(
                     JOIN public.report_chunks AS c ON c.report_id = r.id
                     WHERE (NOT %s OR r.recency = 1) AND c.embedding IS NOT NULL
                 )
-                SELECT file_name, page_number, chunk_text FROM patient_chunks
+                SELECT id, file_name, page_number, chunk_text FROM patient_chunks
                 ORDER BY embedding <=> %s, id LIMIT %s""",
             (patient_id, owner, latest_only, Vector(vector), top_k),
         ).fetchall()
-    return [{"report": name, "page": page, "text": text} for name, page, text in rows]
+    return [{"chunk_id": str(id), "report": name, "page": page, "text": text} for id, name, page, text in rows]
 
 
 def answer_from_reports(patient_id: int, user_id: str, question: str) -> tuple[str, list[dict]]:

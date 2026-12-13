@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { patientApi } from '../../auth';
 import PatientPortrait from './PatientPortrait';
 import PatientReports from './PatientReports';
+import ReportEvidence from './ReportEvidence';
 import './workspace.css';
 
 const AnatomyAvatar = lazy(() => import('./AnatomyAvatar'));
@@ -93,7 +94,10 @@ function PatientChat({ patientId, setReview }) {
   async function checkAnswer(reviewId, intent, controller) {
     const { signal } = controller;
     const path = `/api/patients/${patientId}/chat/reviews/${reviewId}`;
-    setReview({ findingsStatus: intent === 'vertical' ? 'checking' : 'empty' });
+    setReview({
+      findingsStatus: intent === 'vertical' ? 'checking' : 'empty',
+      evidenceStatus: intent === 'vertical' ? 'checking' : 'empty',
+    });
 
     function update(changes) {
       if (!signal.aborted) setReview((current) => ({ ...current, ...changes }));
@@ -122,7 +126,10 @@ function PatientChat({ patientId, setReview }) {
       update({ findingsStatus: Object.keys(organ_findings ?? {}).length ? 'ready' : 'empty',
         organFindings: organ_findings });
     }).catch(() => update({ findingsStatus: 'unavailable' }));
-    await Promise.all([rating, findings]);
+    const evidence = intent === 'vertical' && request(`${path}/evidence`).then(({ chunk_ids }) => {
+      update({ evidenceStatus: chunk_ids.length ? 'ready' : 'empty', highlightedIds: chunk_ids });
+    }).catch(() => update({ evidenceStatus: 'unavailable' }));
+    await Promise.all([rating, findings, evidence]);
   }
 
   async function send(event) {
@@ -132,7 +139,7 @@ function PatientChat({ patientId, setReview }) {
     reviewRequest.current?.abort();
     const controller = new AbortController();
     reviewRequest.current = controller;
-    setReview({});
+    setReview({ evidenceStatus: 'waiting' });
     setMessages((current) => [
       ...current.map((entry) => entry.rating?.status === 'checking'
         ? { ...entry, rating: { status: 'unavailable' } } : entry),
@@ -157,6 +164,7 @@ function PatientChat({ patientId, setReview }) {
       void checkAnswer(result.review_id, result.intent, controller);
     } catch (failure) {
       if (controller.signal.aborted) return;
+      setReview({ evidenceStatus: 'unavailable' });
       setMessages((current) => current.slice(0, -1));
       setError(failure instanceof SyntaxError || failure instanceof TypeError ? 'Could not reach patient chat.' : failure.message);
       setDraft(message);
@@ -208,6 +216,48 @@ function PatientChat({ patientId, setReview }) {
   );
 }
 
+function ResizablePatientPanels({ children }) {
+  const container = useRef(null);
+  const [checkerShare, setCheckerShare] = useState(42);
+  const minimum = 24;
+  const maximum = 76;
+
+  function resize(share) {
+    setCheckerShare(Math.max(minimum, Math.min(maximum, Math.round(share))));
+  }
+
+  function drag(event) {
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    const bounds = container.current.getBoundingClientRect();
+    const dividerHeight = event.currentTarget.offsetHeight;
+    if (bounds.height <= dividerHeight) return;
+    resize(100 * (event.clientY - bounds.top - dividerHeight / 2) / (bounds.height - dividerHeight));
+  }
+
+  function resizeWithKeyboard(event) {
+    const sizes = { ArrowUp: checkerShare - 4, ArrowDown: checkerShare + 4, Home: minimum, End: maximum };
+    if (!Object.hasOwn(sizes, event.key)) return;
+    event.preventDefault();
+    resize(sizes[event.key]);
+  }
+
+  return (
+    <div ref={container} className="workspace-right"
+      style={{ '--checker-share': `${checkerShare}fr`, '--avatar-share': `${100 - checkerShare}fr` }}>
+      {children[0]}
+      <div className="workspace-panel-divider" role="separator" tabIndex={0}
+        aria-label="Resize hallucination checker and 3D avatar" aria-orientation="horizontal"
+        aria-valuemin={minimum} aria-valuemax={maximum} aria-valuenow={checkerShare}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={drag} onKeyDown={resizeWithKeyboard} />
+      {children[1]}
+    </div>
+  );
+}
+
 export default function PatientWorkspace({ patientId }) {
   const heading = useRef(null);
   const [sex, setSex] = useState(null);
@@ -230,17 +280,16 @@ export default function PatientWorkspace({ patientId }) {
             <PatientReports patientId={patientId} />
           </div>
           <PatientChat patientId={patientId} setReview={setReview} />
-          <div className="workspace-sidebar workspace-right">
-            <section className="workspace-panel workspace-checker-panel" aria-labelledby="hallucination-checker">
-              <h2 id="hallucination-checker">Hallucination checker</h2>
-            </section>
+          <ResizablePatientPanels>
+            <ReportEvidence patientId={patientId} evidenceStatus={review.evidenceStatus}
+              highlightedIds={review.highlightedIds} />
             <section className="workspace-panel workspace-avatar" aria-labelledby="patient-avatar">
               <h2 id="patient-avatar">3D avatar</h2>
               <Suspense fallback={<div className="workspace-avatar-view" role="status">Loading anatomy…</div>}>
                 <AnatomyAvatar sex={sex} findings={review.organFindings} findingsStatus={review.findingsStatus} />
               </Suspense>
             </section>
-          </div>
+          </ResizablePatientPanels>
         </div>
       </div>
     </main>
