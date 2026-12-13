@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { patientApi } from '../../auth';
 import PatientPortrait from './PatientPortrait';
 import PatientReports from './PatientReports';
 import './workspace.css';
 
-function PatientInformation({ patientId }) {
+const AnatomyAvatar = lazy(() => import('./AnatomyAvatar'));
+
+function PatientInformation({ patientId, setSex }) {
   const [patient, setPatient] = useState(null);
   const [error, setError] = useState('');
 
@@ -15,13 +17,16 @@ function PatientInformation({ patientId }) {
         if (response.status === 404) throw new Error('Patient not found.');
         if (!response.ok) throw new Error('Could not load patient information.');
         const details = await response.json();
-        if (!controller.signal.aborted) setPatient(details);
+        if (!controller.signal.aborted) {
+          setPatient(details);
+          setSex(details.sex);
+        }
       })
       .catch((error) => {
         if (!controller.signal.aborted) setError(error.message);
       });
     return () => controller.abort();
-  }, [patientId]);
+  }, [patientId, setSex]);
 
   return (
     <section className="workspace-panel workspace-profile" aria-labelledby="patient-information">
@@ -62,20 +67,34 @@ function PatientChat({ patientId, setReview }) {
     history.current.scrollTop = history.current.scrollHeight;
   }, [messages, pending]);
 
-  async function checkAnswer(reviewId, controller) {
+  async function checkAnswer(reviewId, intent, controller) {
     const { signal } = controller;
-    setReview({ status: 'checking' });
-    try {
-      const response = await patientApi(`/api/patients/${patientId}/chat/reviews/${reviewId}`, {
-        method: 'POST', signal,
-      });
-      if (!response.ok) throw new Error();
-      const { score, reason } = await response.json();
-      if (!Number.isInteger(score) || score < 0 || score > 100) throw new Error();
-      if (!signal.aborted) setReview({ status: 'scored', score, reason });
-    } catch {
-      if (!signal.aborted) setReview({ status: 'unavailable' });
+    const path = `/api/patients/${patientId}/chat/reviews/${reviewId}`;
+    setReview({ status: 'checking', findingsStatus: intent === 'vertical' ? 'checking' : 'empty' });
+
+    function update(changes) {
+      if (!signal.aborted) setReview((current) => ({ ...current, ...changes }));
     }
+
+    async function request(pathname) {
+      const response = await patientApi(pathname, { method: 'POST', signal });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(typeof body?.detail === 'string' ? body.detail : 'Answer review unavailable.');
+      }
+      return response.json();
+    }
+
+    const rating = request(path).then(({ score, reason }) => {
+      if (!Number.isInteger(score) || score < 0 || score > 100) throw new Error('Ollama returned an invalid score.');
+      update({ status: 'scored', score, reason });
+    }).catch((failure) => update({ status: 'unavailable', scoreError: failure.message }));
+
+    const findings = intent === 'vertical' && request(`${path}/findings`).then(({ organ_findings }) => {
+      update({ findingsStatus: Object.keys(organ_findings ?? {}).length ? 'ready' : 'empty',
+        organFindings: organ_findings });
+    }).catch(() => update({ findingsStatus: 'unavailable' }));
+    await Promise.all([rating, findings]);
   }
 
   async function send(event) {
@@ -100,7 +119,7 @@ function PatientChat({ patientId, setReview }) {
       const result = await response.json();
       if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Could not get an answer.');
       setMessages((current) => [...current, { role: 'assistant', text: result.answer, intent: result.intent }]);
-      void checkAnswer(result.review_id, controller);
+      void checkAnswer(result.review_id, result.intent, controller);
     } catch (failure) {
       if (controller.signal.aborted) return;
       setReview({ status: 'unavailable' });
@@ -137,12 +156,13 @@ function PatientChat({ patientId, setReview }) {
 
 export default function PatientWorkspace({ patientId }) {
   const heading = useRef(null);
+  const [sex, setSex] = useState(null);
   const [review, setReview] = useState({ status: 'idle' });
   const statusText = {
     idle: 'Ask a question to see an answer score.',
     waiting: 'Waiting for the answer…',
     checking: 'Checking the answer…',
-    unavailable: 'Answer score unavailable.',
+    unavailable: review.scoreError || 'Answer score unavailable.',
   };
   const scoreColor = review.score >= 85 ? 'green' : review.score >= 50 ? 'orange' : 'red';
   useEffect(() => { heading.current?.focus(); }, []);
@@ -159,7 +179,7 @@ export default function PatientWorkspace({ patientId }) {
         </header>
         <div className="workspace-grid">
           <div className="workspace-sidebar">
-            <PatientInformation patientId={patientId} />
+            <PatientInformation patientId={patientId} setSex={setSex} />
             <PatientReports patientId={patientId} />
           </div>
           <PatientChat patientId={patientId} setReview={setReview} />
@@ -178,7 +198,9 @@ export default function PatientWorkspace({ patientId }) {
             </section>
             <section className="workspace-panel workspace-avatar" aria-labelledby="patient-avatar">
               <h2 id="patient-avatar">3D avatar</h2>
-              <div className="workspace-avatar-view" />
+              <Suspense fallback={<div className="workspace-avatar-view" role="status">Loading anatomy…</div>}>
+                <AnatomyAvatar sex={sex} findings={review.organFindings} findingsStatus={review.findingsStatus} />
+              </Suspense>
             </section>
           </div>
         </div>

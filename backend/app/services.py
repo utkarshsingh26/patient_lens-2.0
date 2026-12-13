@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from .auth import UserID, patient_scope
 from .database import ROOT, connect
 from .qa.patient_chat import ChatUnavailable, answer_from_reports, answer_question, classify_intent
-from .qa.answer_review import score_answer, store_review, take_review
+from .qa.answer_review import extract_organ_findings, get_review, score_answer, store_review
 from .ingestion.embeddings import EmbeddingError
 from .ingestion.extraction import ExtractionError, extract_report, identify_report
 from .ingestion.pipeline import process_report
@@ -343,11 +343,22 @@ def chat_with_patient(patient_id: int, payload: PatientQuestion, user_id: UserID
 
 @router.post("/patients/{patient_id}/chat/reviews/{review_id}")
 def review_patient_answer(patient_id: int, review_id: UUID, user_id: UserID):
-    context = take_review(review_id, patient_id, user_id)
+    context = get_review(review_id, patient_id, user_id)
     if context is None:
         raise HTTPException(404, "This answer is no longer available to check.")
     try:
         return score_answer(context)
+    except ChatUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
+
+
+@router.post("/patients/{patient_id}/chat/reviews/{review_id}/findings")
+def review_patient_findings(patient_id: int, review_id: UUID, user_id: UserID):
+    context = get_review(review_id, patient_id, user_id)
+    if context is None:
+        raise HTTPException(404, "This answer is no longer available to check.")
+    try:
+        return {"organ_findings": extract_organ_findings(context)}
     except ChatUnavailable as exc:
         raise HTTPException(503, str(exc)) from None
 
