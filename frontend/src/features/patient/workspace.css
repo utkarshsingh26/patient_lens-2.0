@@ -138,6 +138,62 @@
 .anatomy-view { position: relative; overflow: hidden; }
 .anatomy-canvas { position: absolute; inset: 0; }
 .anatomy-canvas canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.anatomy-canvas--placing canvas { cursor: crosshair; }
+.anatomy-point-cluster { position: absolute; }
+.anatomy-point,
+.anatomy-point-label {
+  touch-action: none;
+  cursor: grab;
+  position: absolute;
+  z-index: 2;
+  border: 1px solid #fff;
+  color: white;
+}
+.anatomy-point:active, .anatomy-point-label:active { cursor: grabbing; }
+.anatomy-point {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  font-size: .72rem;
+  font-weight: 700;
+  transform: translate(-50%, -50%);
+}
+.anatomy-point-label {
+  display: grid;
+  width: max-content;
+  max-width: 138px;
+  max-height: 85px;
+  overflow: auto;
+  gap: 3px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: #961b32;
+  text-align: left;
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+}
+.anatomy-point-line {
+  position: absolute;
+  z-index: 1;
+  height: 0;
+  border-top: 2px dotted #9d2338;
+  transform-origin: left center;
+  pointer-events: none;
+}
+.anatomy-point-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: .8rem; }
+.anatomy-point-tools button, .anatomy-findings button {
+  padding: 5px 8px;
+  border: 1px solid #c7d9ea;
+  border-radius: 6px;
+  background: white;
+  color: #243f5b;
+  text-align: left;
+}
+.anatomy-point-editor { flex-basis: 100%; padding: 8px; border-radius: 8px; background: #eef5fb; }
+.anatomy-point-editor label { display: grid; gap: 4px; margin: 6px 0; }
+.anatomy-point-editor textarea { width: 100%; resize: vertical; font: inherit; }
+.anatomy-point-editor button + button { margin-left: 6px; }
 .anatomy-marker-tooltip {
   position: absolute;
   z-index: 1;
@@ -171,6 +227,8 @@
   gap: 6px;
   margin: 8px 0 0;
   font-size: .82rem;
+  list-style: none;
+  padding: 0;
 }
 .anatomy-findings dt { color: #a32329; font-weight: 650; }
 .anatomy-findings dd { margin: 0; overflow-wrap: anywhere; }
