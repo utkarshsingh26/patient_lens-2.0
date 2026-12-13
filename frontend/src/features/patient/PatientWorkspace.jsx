@@ -58,10 +58,31 @@ function PatientChat({ patientId, setReview }) {
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [historyStatus, setHistoryStatus] = useState('loading');
+  const [historyAttempt, setHistoryAttempt] = useState(0);
   const history = useRef(null);
   const reviewRequest = useRef(null);
 
   useEffect(() => () => reviewRequest.current?.abort(), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setHistoryStatus('loading');
+    patientApi(`/api/patients/${patientId}/chat`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        const { chat_history: turns } = await response.json();
+        if (controller.signal.aborted) return;
+        setMessages(turns.flatMap(({ user, system }) => [
+          { role: 'user', text: user }, { role: 'assistant', text: system },
+        ]));
+        setHistoryStatus('ready');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHistoryStatus('error');
+      });
+    return () => controller.abort();
+  }, [patientId, historyAttempt]);
 
   useEffect(() => {
     history.current.scrollTop = history.current.scrollHeight;
@@ -100,7 +121,7 @@ function PatientChat({ patientId, setReview }) {
   async function send(event) {
     event.preventDefault();
     const message = draft.trim();
-    if (!message || pending) return;
+    if (!message || pending || historyStatus !== 'ready') return;
     reviewRequest.current?.abort();
     const controller = new AbortController();
     reviewRequest.current = controller;
@@ -123,6 +144,7 @@ function PatientChat({ patientId, setReview }) {
     } catch (failure) {
       if (controller.signal.aborted) return;
       setReview({ status: 'unavailable' });
+      setMessages((current) => current.slice(0, -1));
       setError(failure instanceof SyntaxError || failure instanceof TypeError ? 'Could not reach patient chat.' : failure.message);
       setDraft(message);
     } finally {
@@ -134,7 +156,14 @@ function PatientChat({ patientId, setReview }) {
     <section className="workspace-panel workspace-chat" aria-labelledby="patient-chat">
       <h2 id="patient-chat">Patient chat</h2>
       <div className="workspace-chat-history" ref={history} role="log" aria-label="Chat history" tabIndex={0}>
-        {messages.length === 0 && <p className="workspace-chat-empty">No messages yet.</p>}
+        {historyStatus === 'loading' && <p className="workspace-chat-empty" role="status">Loading saved messages…</p>}
+        {historyStatus === 'error' && (
+          <div className="workspace-chat-empty">
+            <p role="alert">Could not load saved messages.</p>
+            <button type="button" onClick={() => setHistoryAttempt((attempt) => attempt + 1)}>Retry</button>
+          </div>
+        )}
+        {historyStatus === 'ready' && messages.length === 0 && <p className="workspace-chat-empty">No messages yet.</p>}
         {messages.map(({ role, text, intent }, index) => (
           <p className={`workspace-chat-message workspace-chat-message--${role}`} key={index}>
             <span className="workspace-visually-hidden">{role === 'user' ? 'You: ' : 'Assistant: '}</span>{text}
@@ -145,9 +174,9 @@ function PatientChat({ patientId, setReview }) {
       </div>
       <form className="workspace-chat-form" onSubmit={send}>
         <label className="workspace-visually-hidden" htmlFor="workspace-chat-message">Message</label>
-        <textarea id="workspace-chat-message" rows={2} value={draft} maxLength={2000} disabled={pending} placeholder="Ask about this patient"
+        <textarea id="workspace-chat-message" rows={2} value={draft} maxLength={2000} disabled={pending || historyStatus !== 'ready'} placeholder="Ask about this patient"
           onChange={(event) => setDraft(event.target.value)} />
-        <button type="submit" disabled={pending || !draft.trim()}>Send</button>
+        <button type="submit" disabled={pending || historyStatus !== 'ready' || !draft.trim()}>Send</button>
       </form>
       {error && <p className="workspace-chat-note" role="alert">{error}</p>}
     </section>

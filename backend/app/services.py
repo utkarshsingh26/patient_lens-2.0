@@ -26,6 +26,7 @@ from .auth import UserID, patient_scope
 from .database import ROOT, connect
 from .qa.patient_chat import ChatUnavailable, answer_from_reports, answer_question, classify_intent
 from .qa.answer_review import extract_organ_findings, get_review, score_answer, store_review
+from .qa.chat_history import append_chat_turn, load_chat_history
 from .ingestion.embeddings import EmbeddingError
 from .ingestion.extraction import ExtractionError, extract_report, identify_report
 from .ingestion.pipeline import process_report
@@ -316,19 +317,29 @@ class PatientQuestion(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
 
 
+@router.get("/patients/{patient_id}/chat")
+def get_patient_chat(patient_id: int, user_id: UserID):
+    try:
+        patient_name(patient_id, user_id)
+        return {"chat_history": load_chat_history(patient_id)}
+    except (psycopg.Error, RuntimeError):
+        raise HTTPException(503, "Could not load saved chat history.") from None
+
+
 @router.post("/patients/{patient_id}/chat")
 def chat_with_patient(patient_id: int, payload: PatientQuestion, user_id: UserID):
     question = payload.question.strip()
     if not question:
         raise HTTPException(422, "Enter a question.")
     try:
-        patient_name(patient_id, user_id)
+        first_name, last_name = patient_name(patient_id, user_id)
         intent = classify_intent(question)
         if intent == "vertical":
             answer, chunks = answer_from_reports(patient_id, user_id, question)
         else:
             answer = answer_question(question)
             chunks = []
+        append_chat_turn(patient_id, f"{first_name} {last_name}", question, answer)
         review_id = store_review(patient_id, user_id, {
             "question": question, "intent": intent, "report_excerpts": chunks, "answer": answer,
         })
