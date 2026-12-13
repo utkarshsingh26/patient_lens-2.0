@@ -8,6 +8,7 @@
 }
 .workspace-sidebar { display: grid; gap: clamp(14px, 1.6vw, 24px); align-content: start; }
 .workspace-right { grid-template-rows: auto minmax(0, 1fr); align-content: stretch; }
+.workspace-checker-panel { min-height: 100px; }
 .workspace-panel {
   min-width: 0;
   padding: clamp(16px, 2vw, 24px);
@@ -28,6 +29,8 @@
 .workspace-patient-details dt { color: #526d86; font-size: .8rem; font-weight: 650; }
 .workspace-patient-details dd { margin: 4px 0 0; overflow-wrap: anywhere; }
 .workspace-review-status { margin: 0; color: #526d86; font-size: .85rem; }
+.workspace-inline-review { border-bottom: 1px solid #cfdfef; margin-bottom: 8px; padding-bottom: 8px; }
+.workspace-inline-review .workspace-review-score { margin: 0 8px 0 0; }
 .workspace-review-reason { margin: 8px 0 0; font-size: .9rem; overflow-wrap: anywhere; }
 .workspace-review-score {
   display: inline-block;

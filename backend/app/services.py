@@ -26,7 +26,7 @@ from .auth import UserID, patient_scope
 from .database import ROOT, connect
 from .qa.patient_chat import ChatUnavailable, answer_from_reports, answer_question, classify_intent
 from .qa.answer_review import extract_organ_findings, get_review, score_answer, store_review
-from .qa.chat_history import append_chat_turn, load_chat_history
+from .qa.chat_history import append_chat_turn, load_chat_history, save_chat_rating
 from .ingestion.embeddings import EmbeddingError
 from .ingestion.extraction import ExtractionError, extract_report, identify_report
 from .ingestion.pipeline import process_report
@@ -339,10 +339,10 @@ def chat_with_patient(patient_id: int, payload: PatientQuestion, user_id: UserID
         else:
             answer = answer_question(question)
             chunks = []
-        append_chat_turn(patient_id, f"{first_name} {last_name}", question, answer)
         review_id = store_review(patient_id, user_id, {
             "question": question, "intent": intent, "report_excerpts": chunks, "answer": answer,
         })
+        append_chat_turn(patient_id, f"{first_name} {last_name}", question, answer, review_id)
         return {"answer": answer, "intent": intent, "review_id": review_id}
     except ChatUnavailable as exc:
         raise HTTPException(503, str(exc)) from None
@@ -358,9 +358,14 @@ def review_patient_answer(patient_id: int, review_id: UUID, user_id: UserID):
     if context is None:
         raise HTTPException(404, "This answer is no longer available to check.")
     try:
-        return score_answer(context)
+        rating = score_answer(context)
+        if not save_chat_rating(patient_id, review_id, rating):
+            raise HTTPException(404, "Could not find the saved chat answer.")
+        return rating
     except ChatUnavailable as exc:
         raise HTTPException(503, str(exc)) from None
+    except (psycopg.Error, RuntimeError):
+        raise HTTPException(503, "Could not save the answer score.") from None
 
 
 @router.post("/patients/{patient_id}/chat/reviews/{review_id}/findings")

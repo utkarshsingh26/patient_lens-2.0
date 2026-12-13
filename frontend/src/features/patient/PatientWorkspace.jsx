@@ -73,8 +73,10 @@ function PatientChat({ patientId, setReview }) {
         if (!response.ok) throw new Error();
         const { chat_history: turns } = await response.json();
         if (controller.signal.aborted) return;
-        setMessages(turns.flatMap(({ user, system }) => [
-          { role: 'user', text: user }, { role: 'assistant', text: system },
+        setMessages(turns.flatMap(({ user, system, rating }) => [
+          { role: 'user', text: user },
+          { role: 'assistant', text: system, rating: Number.isInteger(rating?.score)
+            ? { status: 'scored', score: rating.score, reason: rating.reason } : undefined },
         ]));
         setHistoryStatus('ready');
       })
@@ -91,10 +93,15 @@ function PatientChat({ patientId, setReview }) {
   async function checkAnswer(reviewId, intent, controller) {
     const { signal } = controller;
     const path = `/api/patients/${patientId}/chat/reviews/${reviewId}`;
-    setReview({ status: 'checking', findingsStatus: intent === 'vertical' ? 'checking' : 'empty' });
+    setReview({ findingsStatus: intent === 'vertical' ? 'checking' : 'empty' });
 
     function update(changes) {
       if (!signal.aborted) setReview((current) => ({ ...current, ...changes }));
+    }
+
+    function updateRating(rating) {
+      if (!signal.aborted) setMessages((current) => current.map((message) =>
+        message.reviewId === reviewId ? { ...message, rating } : message));
     }
 
     async function request(pathname) {
@@ -108,8 +115,8 @@ function PatientChat({ patientId, setReview }) {
 
     const rating = request(path).then(({ score, reason }) => {
       if (!Number.isInteger(score) || score < 0 || score > 100) throw new Error('Ollama returned an invalid score.');
-      update({ status: 'scored', score, reason });
-    }).catch((failure) => update({ status: 'unavailable', scoreError: failure.message }));
+      updateRating({ status: 'scored', score, reason });
+    }).catch((failure) => updateRating({ status: 'unavailable', reason: failure.message }));
 
     const findings = intent === 'vertical' && request(`${path}/findings`).then(({ organ_findings }) => {
       update({ findingsStatus: Object.keys(organ_findings ?? {}).length ? 'ready' : 'empty',
@@ -125,8 +132,12 @@ function PatientChat({ patientId, setReview }) {
     reviewRequest.current?.abort();
     const controller = new AbortController();
     reviewRequest.current = controller;
-    setReview({ status: 'waiting' });
-    setMessages((current) => [...current, { role: 'user', text: message }]);
+    setReview({});
+    setMessages((current) => [
+      ...current.map((entry) => entry.rating?.status === 'checking'
+        ? { ...entry, rating: { status: 'unavailable' } } : entry),
+      { role: 'user', text: message },
+    ]);
     setDraft('');
     setPending(true);
     setError('');
@@ -139,11 +150,13 @@ function PatientChat({ patientId, setReview }) {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Could not get an answer.');
-      setMessages((current) => [...current, { role: 'assistant', text: result.answer, intent: result.intent }]);
+      setMessages((current) => [...current, {
+        role: 'assistant', text: result.answer, intent: result.intent,
+        reviewId: result.review_id, rating: { status: 'checking' },
+      }]);
       void checkAnswer(result.review_id, result.intent, controller);
     } catch (failure) {
       if (controller.signal.aborted) return;
-      setReview({ status: 'unavailable' });
       setMessages((current) => current.slice(0, -1));
       setError(failure instanceof SyntaxError || failure instanceof TypeError ? 'Could not reach patient chat.' : failure.message);
       setDraft(message);
@@ -164,11 +177,23 @@ function PatientChat({ patientId, setReview }) {
           </div>
         )}
         {historyStatus === 'ready' && messages.length === 0 && <p className="workspace-chat-empty">No messages yet.</p>}
-        {messages.map(({ role, text, intent }, index) => (
-          <p className={`workspace-chat-message workspace-chat-message--${role}`} key={index}>
+        {messages.map(({ role, text, intent, rating }, index) => (
+          <div className={`workspace-chat-message workspace-chat-message--${role}`} key={index}>
+            {rating && (
+              <div className="workspace-inline-review" role="status" aria-atomic="true">
+                {rating.status === 'scored' ? (
+                  <>
+                    <strong className={`workspace-review-score workspace-review-score--${rating.score >= 85 ? 'green' : rating.score >= 50 ? 'orange' : 'red'}`}>{rating.score}%</strong>
+                    <span className="workspace-review-status">Ollama self-rating</span>
+                    <p className="workspace-review-reason">{rating.reason}</p>
+                  </>
+                ) : <p className="workspace-review-status">{rating.status === 'checking'
+                  ? 'Checking the answer…' : rating.reason || 'Answer score unavailable.'}</p>}
+              </div>
+            )}
             <span className="workspace-visually-hidden">{role === 'user' ? 'You: ' : 'Assistant: '}</span>{text}
             {intent && <span className="workspace-chat-intent">Intent: {intent}</span>}
-          </p>
+          </div>
         ))}
         {pending && <p role="status" className="workspace-chat-note">Ollama is preparing a reply…</p>}
       </div>
@@ -186,14 +211,7 @@ function PatientChat({ patientId, setReview }) {
 export default function PatientWorkspace({ patientId }) {
   const heading = useRef(null);
   const [sex, setSex] = useState(null);
-  const [review, setReview] = useState({ status: 'idle' });
-  const statusText = {
-    idle: 'Ask a question to see an answer score.',
-    waiting: 'Waiting for the answer…',
-    checking: 'Checking the answer…',
-    unavailable: review.scoreError || 'Answer score unavailable.',
-  };
-  const scoreColor = review.score >= 85 ? 'green' : review.score >= 50 ? 'orange' : 'red';
+  const [review, setReview] = useState({});
   useEffect(() => { heading.current?.focus(); }, []);
 
   return (
@@ -213,17 +231,8 @@ export default function PatientWorkspace({ patientId }) {
           </div>
           <PatientChat patientId={patientId} setReview={setReview} />
           <div className="workspace-sidebar workspace-right">
-            <section className="workspace-panel" aria-labelledby="hallucination-checker">
+            <section className="workspace-panel workspace-checker-panel" aria-labelledby="hallucination-checker">
               <h2 id="hallucination-checker">Hallucination checker</h2>
-              <div role="status" aria-atomic="true">
-                {review.status === 'scored' ? (
-                  <>
-                    <strong className={`workspace-review-score workspace-review-score--${scoreColor}`}>{review.score}%</strong>
-                    <p className="workspace-review-status">Ollama self-rating</p>
-                    <p className="workspace-review-reason">{review.reason}</p>
-                  </>
-                ) : <p className="workspace-review-status">{statusText[review.status]}</p>}
-              </div>
             </section>
             <section className="workspace-panel workspace-avatar" aria-labelledby="patient-avatar">
               <h2 id="patient-avatar">3D avatar</h2>
