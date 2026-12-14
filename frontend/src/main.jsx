@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Dashboard from './features/dashboard/Dashboard';
 import PatientWorkspace from './features/patient/PatientWorkspace';
+import PatientTimeline from './features/patient/PatientTimeline';
 import { neonAuth, startDemo } from './auth';
 import './styles.css';
 
@@ -118,11 +119,12 @@ function App() {
 
   if (!user && !demo) return <Login onLogin={setUser} onDemoLogin={() => setDemo(true)} />;
 
-  const patientId = route.match(/^#\/patients\/(\d+)$/)?.[1];
+  const [, patientId, timeline] = route.match(/^#\/patients\/(\d+)(\/timeline)?$/) ?? [];
   return (
     <>
       <div hidden={Boolean(patientId)}><Dashboard /></div>
-      {patientId && <PatientWorkspace key={patientId} patientId={patientId} />}
+      {patientId && <div hidden={Boolean(timeline)}><PatientWorkspace key={patientId} patientId={patientId} /></div>}
+      {timeline && <PatientTimeline key={patientId} patientId={patientId} />}
     </>
   );
 }

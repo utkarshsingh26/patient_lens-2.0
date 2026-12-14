@@ -286,12 +286,14 @@ export default function PatientWorkspace({ patientId }) {
             <section className="workspace-panel workspace-avatar" aria-labelledby="patient-avatar">
               <h2 id="patient-avatar">3D avatar</h2>
               <Suspense fallback={<div className="workspace-avatar-view" role="status">Loading anatomy…</div>}>
-                <AnatomyAvatar sex={sex} findings={review.organFindings} findingsStatus={review.findingsStatus} />
+                <AnatomyAvatar patientId={patientId} sex={sex} findings={review.organFindings}
+                  findingsStatus={review.findingsStatus} />
               </Suspense>
             </section>
           </ResizablePatientPanels>
         </div>
       </div>
+      <a className="workspace-timeline-link" href={`#/patients/${patientId}/timeline`}>Timeline</a>
     </main>
   );
 }

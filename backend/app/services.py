@@ -6,7 +6,7 @@ import re
 import subprocess
 from datetime import datetime
 from pathlib import PurePath
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import UUID, uuid4
@@ -20,7 +20,8 @@ from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from PIL import Image, UnidentifiedImageError
 from pillow_heif import register_heif_opener
-from pydantic import BaseModel, Field
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field, FiniteFloat
 
 from .auth import UserID, patient_scope
 from .database import ROOT, connect
@@ -315,6 +316,54 @@ def create_reports(patient_id: int, files: DocumentBatch, user_id: UserID):
 
 class PatientQuestion(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
+
+
+class AvatarPoint(BaseModel):
+    id: str = Field(min_length=1, max_length=320)
+    position: tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+    label: str = Field(min_length=1, max_length=200)
+    note: str = Field(max_length=520)
+    anatomy_key: str | None = Field(default=None, max_length=100)
+    source: Literal["report", "manual"] = "manual"
+    report_id: UUID | None = None
+    chunk_id: UUID | None = None
+
+
+class AvatarSnapshot(BaseModel):
+    model_key: Literal["anatomy-female", "anatomy-male"]
+    model_version: Literal["v1"]
+    points: list[AvatarPoint] = Field(max_length=300)
+
+
+@router.post("/patients/{patient_id}/avatar-snapshots", status_code=201)
+def save_avatar_snapshot(patient_id: int, payload: AvatarSnapshot, user_id: UserID):
+    patient_name(patient_id, user_id)
+    with connect() as db:
+        row = db.execute(
+            """INSERT INTO public.patient_avatar_snapshots
+               (patient_id, observed_at, model_key, model_version, points)
+               VALUES (%s, now(), %s, %s, %s)
+               RETURNING id, created_at""",
+            (patient_id, payload.model_key, payload.model_version,
+             Jsonb([point.model_dump(mode="json", exclude_none=True) for point in payload.points])),
+        ).fetchone()
+    return {"id": row[0], "created_at": row[1]}
+
+
+@router.get("/patients/{patient_id}/avatar-snapshots")
+def get_avatar_snapshots(patient_id: int, user_id: UserID):
+    patient_name(patient_id, user_id)
+    with connect() as db:
+        rows = db.execute(
+            """SELECT id, model_key, model_version, points, created_at
+               FROM public.patient_avatar_snapshots WHERE patient_id = %s
+               ORDER BY created_at ASC, id ASC""",
+            (patient_id,),
+        ).fetchall()
+    return [
+        {"id": id, "model_key": model, "model_version": version, "points": points, "created_at": created_at}
+        for id, model, version, points, created_at in rows
+    ]
 
 
 @router.get("/patients/{patient_id}/chat")

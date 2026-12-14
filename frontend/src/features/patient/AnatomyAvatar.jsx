@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ANATOMY_BY_KEY, ATTRIBUTION } from 'open-anatomy-3d';
 import {
   AmbientLight, Box3, Color, DirectionalLight,
@@ -8,6 +8,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clusterPainPoints } from './painPoints';
+import { patientApi } from '../../auth';
 
 function organPoint(model, key) {
   const organ = model.getObjectByName(key);
@@ -31,7 +32,7 @@ function disposeModel(model) {
   });
 }
 
-export default function AnatomyAvatar({ sex, findings, findingsStatus }) {
+export default function AnatomyAvatar({ sex, findings, findingsStatus, patientId, snapshot }) {
   const host = useRef(null);
   const viewport = useRef(null);
   const view = useRef(null);
@@ -45,9 +46,13 @@ export default function AnatomyAvatar({ sex, findings, findingsStatus }) {
   const [selectedId, setSelectedId] = useState(null);
   const [placement, setPlacement] = useState(null);
   const [dragPreview, setDragPreview] = useState(null);
+  const [saveStatus, setSaveStatus] = useState('');
   const closeTimer = useRef(null);
-  const modelSex = sex?.toLowerCase();
-  const points = [...automaticPoints.filter(({ id }) => !hiddenPoints.includes(id)), ...manualPoints];
+  const modelSex = snapshot ? snapshot.model_key.replace(/^anatomy-/, '') : sex?.toLowerCase();
+  const points = useMemo(
+    () => snapshot?.points ?? [...automaticPoints.filter(({ id }) => !hiddenPoints.includes(id)), ...manualPoints],
+    [snapshot, automaticPoints, hiddenPoints, manualPoints],
+  );
   const selected = points.find(({ id }) => id === selectedId);
 
   useEffect(() => {
@@ -90,6 +95,7 @@ export default function AnatomyAvatar({ sex, findings, findingsStatus }) {
     });
     observer.observe(element);
     renderer.setAnimationLoop(() => {
+      if (!element.clientWidth || !element.clientHeight) return;
       controls.update();
       renderer.render(scene, camera);
     });
@@ -135,15 +141,16 @@ export default function AnatomyAvatar({ sex, findings, findingsStatus }) {
   }, [modelSex]);
 
   useEffect(() => {
-    if (status !== 'ready' || !view.current) return;
+    if (snapshot || status !== 'ready' || !view.current) return;
     const { model } = view.current;
     setAutomaticPoints(Object.entries(findings ?? {}).flatMap(([key, issue]) => {
       const anchor = organPoint(model, key);
       return anchor ? [{
-        id: `report:${key}:${issue}`, ...anchor, note: anchor.unspecified ? `${issue} (side unspecified)` : issue,
+        id: `report:${key}:${issue}`, ...anchor, anatomy_key: key, source: 'report',
+        note: anchor.unspecified ? `${issue} (side unspecified)` : issue,
       }] : [];
     }));
-  }, [status, findings, modelSex]);
+  }, [status, findings, modelSex, snapshot]);
 
   useEffect(() => {
     if (!view.current || status !== 'ready') return;
@@ -151,7 +158,7 @@ export default function AnatomyAvatar({ sex, findings, findingsStatus }) {
     const element = host.current;
     function projectPoints() {
       camera.updateMatrixWorld();
-      const next = [...automaticPoints.filter(({ id }) => !hiddenPoints.includes(id)), ...manualPoints].flatMap((point) => {
+      const next = points.flatMap((point) => {
         const position = dragPreview?.id === point.id ? dragPreview.position : point.position;
         const projectedPoint = new Vector3(...position).project(camera);
         if (Math.abs(projectedPoint.x) > 1 || Math.abs(projectedPoint.y) > 1 || Math.abs(projectedPoint.z) > 1) return [];
@@ -168,7 +175,7 @@ export default function AnatomyAvatar({ sex, findings, findingsStatus }) {
       observer.disconnect();
       controls.removeEventListener('change', projectPoints);
     };
-  }, [status, automaticPoints, hiddenPoints, manualPoints, dragPreview]);
+  }, [status, points, dragPreview]);
 
   useEffect(() => () => clearTimeout(closeTimer.current), []);
 
@@ -213,7 +220,7 @@ export default function AnatomyAvatar({ sex, findings, findingsStatus }) {
   }
 
   function startDrag(event, point) {
-    if (event.button !== 0 || !event.isPrimary || placement) return;
+    if (snapshot || event.button !== 0 || !event.isPrimary || placement) return;
     const { left, top } = host.current.getBoundingClientRect();
     drag.current = {
       point, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
@@ -255,6 +262,21 @@ export default function AnatomyAvatar({ sex, findings, findingsStatus }) {
     closeTimer.current = setTimeout(() => setExpanded(null), 250);
   }
 
+  async function saveAvatar() {
+    setSaveStatus('Saving…');
+    try {
+      const response = await patientApi(`/api/patients/${patientId}/avatar-snapshots`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_key: `anatomy-${modelSex}`, model_version: 'v1', points }),
+      });
+      if (!response.ok) throw new Error();
+      setSaveStatus('Snapshot saved.');
+    } catch {
+      setSaveStatus('Could not save the snapshot. Try again.');
+    }
+  }
+
   return (
     <>
       <div className="workspace-avatar-view anatomy-view" ref={viewport}
@@ -278,7 +300,7 @@ export default function AnatomyAvatar({ sex, findings, findingsStatus }) {
                   background: `hsl(0 ${Math.min(70 + count * 5, 100)}% ${Math.max(61 - count * 4, 34)}%)` }}
                 onFocus={() => expand(id)} onBlur={scheduleCollapse}
                 onPointerDown={count === 1 ? (event) => startDrag(event, members[0]) : undefined}
-                onClick={() => count === 1 ? setSelectedId(members[0].id) : expand(id)}>
+                onClick={() => count === 1 && !snapshot ? setSelectedId(members[0].id) : expand(id)}>
                 {count > 1 ? count : ''}
               </button>
               {show && members.map((point, index) => {
@@ -297,7 +319,7 @@ export default function AnatomyAvatar({ sex, findings, findingsStatus }) {
                     <button type="button" className="anatomy-point-label"
                       style={{ left: dx, top: dy, transform: `translate(${dx < 0 ? '-100%' : '0'}, -50%)` }}
                       onPointerDown={(event) => startDrag(event, point)}
-                      onFocus={() => expand(id)} onClick={() => setSelectedId(point.id)}>
+                      onFocus={() => expand(id)} onClick={snapshot ? undefined : () => setSelectedId(point.id)}>
                       <strong>{point.label}</strong><span>{point.note || 'No note yet'}</span>
                     </button>
                   </React.Fragment>
@@ -306,12 +328,19 @@ export default function AnatomyAvatar({ sex, findings, findingsStatus }) {
             </div>
           );
         })}
+        {patientId && !snapshot && (
+          <div className="anatomy-save">
+            <span role="status">{saveStatus}</span>
+            <button type="button" disabled={status !== 'ready' || saveStatus === 'Saving…'} onClick={saveAvatar}>Save</button>
+          </div>
+        )}
         {status !== 'ready' && (
           <p className="anatomy-status" role="status">
             {status === 'unavailable' ? 'The 3D model is unavailable on this device.' : 'Loading anatomy…'}
           </p>
         )}
       </div>
+      {!snapshot && (<>
       <div className="anatomy-point-tools">
         <button type="button" disabled={status !== 'ready'} onClick={() => setPlacement('add')}>Add pain point</button>
         {placement && (
@@ -350,6 +379,7 @@ export default function AnatomyAvatar({ sex, findings, findingsStatus }) {
           ))}
         </ul>
       )}
+      </>)}
       <details className="anatomy-credit">
         <summary>Model credits</summary>
         <p>{ATTRIBUTION} <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></p>
